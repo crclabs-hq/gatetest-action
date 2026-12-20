@@ -1,0 +1,179 @@
+# =============================================================================
+# GateTest — composite action (thin)
+# =============================================================================
+# `uses: crclabs-hq/gatetest-action@v1` on GitHub Actions (or any host that runs
+# composite actions).
+#
+# This repository holds no engine. The one step below runs scripts/run.sh,
+# which installs the pinned, compiled @gatetest/cli from npm (version in
+# cli-version.txt, sha512 integrity in cli-integrity.txt, registry signatures
+# checked) and runs it. A CLI that cannot be verified reports NOT CHECKED and
+# fails the job; it never passes the gate.
+#
+# Inputs and outputs are the same as the full-source action this replaces, so
+# existing workflows keep working; `cli-version` is the one addition. The
+# grade, PR summary comment, check run, auto-repair and issue tracking are the
+# CLI's own subcommands. A helper that cannot post says so as a warning and
+# never turns a blocked gate into a pass.
+#
+# Only `run:` steps — no nested `uses:` — so the action resolves the same way
+# on any host that runs composite actions.
+# =============================================================================
+
+name: 'GateTest Quality Gate'
+description: 'Quality gate for every pull request: security, tests and code health, blocking on new findings only.'
+author: 'GateTest (gatetest.io)'
+
+branding:
+  icon: 'shield'
+  color: 'purple'
+
+inputs:
+  suite:
+    description: 'Which GateTest suite to run: quick / standard / full / nuclear. Unknown values fall back to standard.'
+    required: false
+    default: 'quick'
+  diff-only:
+    description: 'On pull_request events, scan only the files the PR changes (vs the base branch). Set to false to scan the whole repo on every event. Non-PR events always scan the full repo.'
+    required: false
+    default: 'true'
+  auto-fix:
+    description: 'When true and the gate blocks, run the AI CI-fixer: it reads the gate''s own report, asks your model (ANTHROPIC_API_KEY, your key, required) to repair the files holding the blocking findings, re-runs the engine on those files, and opens a fix PR only if no blocking finding remains in them. It says "not checked" and changes nothing when the key or the report is missing, or no finding names a file. On pull_request events the fix branch is cut from the PR head commit and the fix PR targets the PR branch. The gate verdict is never changed by it. The job needs `permissions: contents: write, pull-requests: write` to push the fix branch and open the PR.'
+    required: false
+    default: 'false'
+  node-version:
+    description: 'Minimum Node.js is 20. This action uses the runner''s own Node and stops with NOT CHECKED when it is older; add a Node setup step before it to pin one.'
+    required: false
+    default: '22'
+  github-token:
+    description: 'Token for the PR summary comment, inline suggestions, auto-repair PRs and issue tracking. Defaults to the workflow''s own token (github.token), so nothing needs to be passed — grant the job `pull-requests: write` (and `issues: write` for track-non-fixable). A GITHUB_TOKEN in the step''s env: block still wins over the default, for workflows written against earlier releases; pass a PAT here to act as a user instead of the workflow.'
+    required: false
+    default: ''
+  working-directory:
+    description: 'Directory to scan. Defaults to the repository root.'
+    required: false
+    default: '.'
+  compliance:
+    description: 'When true, also write the compliance evidence pack (OWASP Top 10 2021 and CIS Controls v8, control by control) to .gatetest/reports/gatetest-compliance-*.json and .md. Upload .gatetest/reports as an artifact to keep it.'
+    required: false
+    default: 'false'
+  report-format:
+    description: 'Report format produced by the gate: console / json / sarif / junit.'
+    required: false
+    default: 'console'
+  fail-on-warning:
+    description: 'When true, warning-severity findings also block the gate (default is errors-only).'
+    required: false
+    default: 'false'
+  track-non-fixable:
+    description: 'Open a GitHub Issue per error-severity finding the auto-fixer could not resolve. Idempotent — re-scans never duplicate. Default off.'
+    required: false
+    default: 'false'
+  threshold:
+    description: 'Minimum acceptable letter grade (A/B/C/D) computed from the scan (same A-F scale as gatetest.io/playground). When set, the gate ALSO fails if the computed grade is below this — on top of, not instead of, the `block`/`fail-on-warning` error-count gate. Default empty = grade never gates on its own. A report-only run or a run cut short by --budget has no grade, so the threshold is NOT evaluated for it: the step logs a ::warning:: saying the grade gate did not run and why, and the grade gate does not fail on its own for it (the main gate still decides).'
+    required: false
+    default: ''
+  summary-comment:
+    description: 'Post (and keep updated across re-runs) one PR comment with the grade, error/warning counts, and top findings. Default true on pull_request events.'
+    required: false
+    default: 'true'
+  block:
+    description: 'When true (the default), the gate fails the workflow on a confident error finding. Pull requests are scoped by diff-only; full-repo runs grandfather existing findings into .gatetest/baseline.json on their first run, so only new findings block. Set to false for report-only.'
+    required: false
+    default: 'true'
+  share-learnings:
+    description: 'OPT-IN: sync successful fix recipes (anonymised — no paths, no repo names, no source code outside the 2KB before/after snippet) to gatetest.io so every other customer benefits from this fix. Default off. See https://gatetest.io/trust for what is and is not shared. Recipes come from the auto-repair step (auto-fix: true): each fix that passes the engine re-run is distilled and, when it is templatey enough to reuse, the new recipe is PUT to the recipe store before the step ends.'
+    required: false
+    default: 'false'
+  recipe-store-url:
+    description: 'HTTP endpoint to sync fix recipes to. Defaults to https://gatetest.io/api/recipes when share-learnings is true. Set to your own URL for a private recipe store (the Action will sync there instead). Used only when share-learnings is true; recipes are synced by the auto-repair step (auto-fix: true).'
+    required: false
+    default: ''
+  mutation:
+    description: 'Run mutation testing after the gate. Runs your test suite once per mutant.'
+    required: false
+    default: 'false'
+  chaos:
+    description: 'Run live-browser chaos / runtime checks against chaos-url. Installs Playwright Chromium.'
+    required: false
+    default: 'false'
+  chaos-url:
+    description: 'Live URL to chaos-test (deployed staging or prod, not localhost). Required when chaos is true.'
+    required: false
+    default: ''
+  mutation-blocks-merge:
+    description: 'When true, a failing mutation score fails the workflow. Default false: mutation is coaching, not a gate.'
+    required: false
+    default: 'false'
+  chaos-blocks-merge:
+    description: 'When true, chaos / runtime failures fail the workflow. Default false: they surface as warnings.'
+    required: false
+    default: 'false'
+  check-run:
+    description: 'Post the findings as a check run with line annotations (Checks API). Needs `permissions: checks: write` and a @gatetest/cli release that includes `gatetest check-run`; with an older CLI, or without the permission, the step prints a warning saying nothing was posted and the gate verdict is unchanged.'
+    required: false
+    default: 'true'
+  sarif-upload:
+    description: 'Not available in this version: this action does not upload SARIF (composite actions here do not call other actions). Set `report-format: sarif` to have the gate write the SARIF file, then add a `github/codeql-action/upload-sarif` step to your workflow.'
+    required: false
+    default: 'true'
+  cli-version:
+    description: 'The @gatetest/cli version to run (e.g. 1.62.0, or latest). Empty uses the version pinned in this release''s cli-version.txt, whose sha512 integrity is pinned in cli-integrity.txt. Any other value is checked by registry signatures only.'
+    required: false
+    default: ''
+
+outputs:
+  gate-status:
+    description: 'The gate verdict: "passed", "blocked", or "not-checked" when the CLI could not be installed and verified (no gate ran, and the job fails).'
+    value: ${{ steps.gate.outputs.gate-status }}
+  error-count:
+    description: 'Number of error-severity findings from the scan.'
+    value: ${{ steps.gate.outputs.error-count }}
+  warning-count:
+    description: 'Number of warning-severity findings from the scan.'
+    value: ${{ steps.gate.outputs.warning-count }}
+  blocking-error-count:
+    description: 'Number of error-severity findings confident enough to block the gate. All three counts are read from the JSON report the engine writes, not parsed from console output.'
+    value: ${{ steps.gate.outputs.blocking-error-count }}
+  report-path:
+    description: 'Filesystem path to the generated report (empty when report-format is "console").'
+    value: ${{ steps.gate.outputs.report-path }}
+  grade:
+    description: 'Letter grade (A/B/C/D/F) computed from the scan — same A-F scale as gatetest.io/playground. Empty when no JSON report was produced, and also empty for a report-only run and for a run cut short by --budget: a grade is a health score over a full, enforced scan, so a run that did not enforce or did not check everything never gets one (the log says "not checked" and why).'
+    value: ${{ steps.gate.outputs.grade }}
+  score:
+    description: 'Numeric 0-100 score the grade above is derived from. Empty whenever `grade` is empty.'
+    value: ${{ steps.gate.outputs.score }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run GateTest gate (${{ inputs.suite }})
+      id: gate
+      shell: bash
+      env:
+        GT_SUITE: ${{ inputs.suite }}
+        GT_DIFF_ONLY: ${{ inputs.diff-only }}
+        GT_AUTO_FIX: ${{ inputs.auto-fix }}
+        GT_WORKDIR: ${{ inputs.working-directory }}
+        GT_COMPLIANCE: ${{ inputs.compliance }}
+        GT_REPORT_FORMAT: ${{ inputs.report-format }}
+        GT_FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
+        GT_TRACK_NON_FIXABLE: ${{ inputs.track-non-fixable }}
+        GT_THRESHOLD: ${{ inputs.threshold }}
+        GT_SUMMARY_COMMENT: ${{ inputs.summary-comment }}
+        GT_BLOCK: ${{ inputs.block }}
+        GT_SHARE_LEARNINGS: ${{ inputs.share-learnings }}
+        GT_RECIPE_STORE_URL: ${{ inputs.recipe-store-url }}
+        GT_MUTATION: ${{ inputs.mutation }}
+        GT_CHAOS: ${{ inputs.chaos }}
+        GT_CHAOS_URL: ${{ inputs.chaos-url }}
+        GT_MUTATION_BLOCKS: ${{ inputs.mutation-blocks-merge }}
+        GT_CHAOS_BLOCKS: ${{ inputs.chaos-blocks-merge }}
+        GT_CHECK_RUN: ${{ inputs.check-run }}
+        GT_CLI_VERSION: ${{ inputs.cli-version }}
+        GT_EVENT_NAME: ${{ github.event_name }}
+        GT_MQ_BASE: ${{ github.event.merge_group.base_sha }}
+        GT_GITHUB_TOKEN: ${{ inputs.github-token || env.GITHUB_TOKEN || github.token }}
+        GT_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${GITHUB_ACTION_PATH:-$GT_ACTION_PATH}/scripts/run.sh"

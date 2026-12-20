@@ -1,0 +1,26 @@
+Proprietary License
+
+Copyright (c) 2026 GateTest. All rights reserved.
+
+This software and its associated documentation files (the "Software") are the
+proprietary property of GateTest. The Software is NOT open source.
+
+GateTest grants you a limited, non-exclusive, non-transferable, revocable
+license to install and run the unmodified Software solely for your internal
+business or personal code-quality scanning purposes, subject to the GateTest
+Terms of Service (https://gatetest.io/legal/terms).
+
+Without prior written permission from GateTest, you may not:
+- copy, modify, adapt, translate, or create derivative works of the Software;
+- distribute, publish, sublicense, rent, lease, lend, resell, or white-label
+  the Software;
+- reverse-engineer, decompile, or attempt to extract rules, prompts, or source
+  code, except to the extent permitted by applicable law that cannot be
+  excluded; or
+- use the Software to build, train, or operate a competing product or service.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+GATETEST BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OF THE SOFTWARE.
